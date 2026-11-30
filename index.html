@@ -492,7 +492,7 @@ function openEmployee(empId){
     <h3>昇給検討の記録</h3>
     <div class="scroll"><table class="t">
       <thead><tr><th>検討日</th><th>対象期間</th><th class="num">評価平均</th><th class="num">現賃金</th><th class="num">決定</th><th>結果</th><th>適用日</th><th>理由</th><th></th></tr></thead>
-      <tbody>${rv.map(r=>`<tr><td>${fmtD(r.review_date)}</td><td>${fmtD(r.period_from)}〜${fmtD(r.period_to)}</td><td class="num">${r.score_avg??''}</td><td class="num">${yen(r.current_wage)}</td><td class="num">${yen(r.decided_wage)}</td><td>${esc(r.decision||'')}</td><td>${fmtD(r.effective_date)}</td><td class="small">${esc(r.reason||'')}</td><td><button class="btn sm" data-rv="${r.id}">開く</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">記録がありません</td></tr>'}</tbody>
+      <tbody>${rv.map(r=>`<tr><td>${fmtD(r.review_date)}</td><td>${fmtD(r.period_from)}〜${fmtD(r.period_to)}</td><td class="num">${r.score_avg??''}</td><td class="num">${yen(r.current_wage)}</td><td class="num">${yen(r.decided_wage)}</td><td>${esc(r.decision||'')}</td><td>${fmtD(r.effective_date)}</td><td class="small">${esc(r.reason||'')}</td><td style="white-space:nowrap"><button class="btn sm" data-rv="${r.id}">開く</button> ${r.decided_wage?`<button class="btn sm" data-rvnotice="${r.id}">提示用</button>`:''}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">記録がありません</td></tr>'}</tbody>
     </table></div>
     <h3>賞与・寸志</h3>
     <div class="scroll"><table class="t">
@@ -517,6 +517,7 @@ function openEmployee(empId){
   $$('[data-send]',m).forEach(b=>b.onclick=()=>openSendRequest(S.contracts.find(c=>c.id==b.dataset.send)));
   $$('[data-view]',m).forEach(b=>b.onclick=()=>viewFile(S.contracts.find(c=>c.id==b.dataset.view)));
   $$('[data-up]',m).forEach(inp=>inp.onchange=()=>uploadFile(S.contracts.find(c=>c.id==inp.dataset.up), inp.files[0]));
+  $$('[data-rvnotice]',m).forEach(b=>b.onclick=()=>printRaiseNotice(S.reviews.find(r=>r.id==b.dataset.rvnotice)));
   $$('[data-rv]',m).forEach(b=>b.onclick=()=>{ closeModal(); reviewState.empId=empId; reviewState.editing=S.reviews.find(r=>r.id==b.dataset.rv); showTab('review'); });
 }
 
@@ -1284,6 +1285,82 @@ async function ensureStats(from,to){
   if(S.statsRange!==key){ S.stats=await loadStats(from,to); S.statsRange=key; }
   return S.stats;
 }
+// ===== 賃金改定のお知らせ（昇給の面談で本人に見せる・渡す1枚） =====
+function printRaiseNotice(r){
+  if(!r) return;
+  const e=S.employees.find(x=>x.id===r.employee_id); const co=setting('company',{}); const rr=setting('review_rules',{});
+  const eff=r.effective_date; const dayBefore=eff? addDays(eff,-1) : todayStr();
+  const list=contractsOf(r.employee_id);
+  const covers=(c,d)=> c.start_date<=d && (!c.end_date || c.end_date>=d);
+  const before = list.find(c=>c.status!=='下書き' && covers(c,dayBefore)) || list.find(c=>covers(c,dayBefore)) || currentContract(r.employee_id) || {};
+  const after  = (eff && list.find(c=>c.start_date===eff && Number(c.base_wage)===Number(r.decided_wage))) || null;
+  const wt = (after||before).wage_type || '時給';
+  const hourly = wt==='時給';
+  const unit = hourly? '時給' : (wt||'月給');
+  const bw = Number(r.current_wage ?? before.base_wage ?? 0), aw = Number(r.decided_wage||0);
+  const allowB = before.allowances||[], allowA = after? (after.allowances||[]) : allowB;
+  const names=[...new Set([...allowB,...allowA].map(a=>a.name).filter(Boolean))];
+  const amt=(arr,n)=>{ const x=arr.find(a=>a.name===n); return x? Number(x.amount||0) : 0; };
+  const diff=(a,b)=>{ const d=a-b; return d? `${d>0?'+':''}${yen(d)}円` : '—'; };
+  const rows=[[`基本給（${unit}）`, bw, aw], ...names.map(n=>[n, amt(allowB,n), amt(allowA,n)])];
+  const totB = hourly? null : rows.reduce((s,x)=>s+x[1],0), totA = hourly? null : rows.reduce((s,x)=>s+x[2],0);
+  // 時給の人は、契約の週の所定労働時間から月のおおよその支給額を示す
+  const wh = Number((after||before).weekly_hours||0); const mh = wh? Math.round(wh*52/12) : 0;
+  const scoreItems=(rr.items||[]).filter(i=>r.scores && r.scores[i.key]!=null);
+  const avg = r.score_avg!=null? Number(r.score_avg) : null;
+  const rank = avg!=null? ([...(rr.raise_table||[])].sort((a,b)=>b.min-a.min).find(x=>avg>=x.min)||{}).label : '';
+  const seal = co.seal_image? `<img src="${co.seal_image}" style="position:absolute;right:-6mm;top:-5mm;width:17mm;height:17mm;opacity:.92">` : '';
+  $('#printArea').innerHTML=`<style>
+    .rn{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP","Noto Serif CJK JP",serif;color:#000;font-size:10pt;line-height:1.6;width:180mm;margin:0 auto}
+    .rn h1{text-align:center;font-size:17pt;letter-spacing:.3em;margin:0 0 6mm}
+    .rn .to{font-size:13pt;border-bottom:1px solid #000;display:inline-block;padding:0 12mm 1mm 0;margin-bottom:5mm}
+    .rn table{width:100%;border-collapse:collapse;margin:3mm 0 2mm}
+    .rn th,.rn td{border:1px solid #333;padding:1.5mm 2.5mm}
+    .rn th{background:#eef2ec;font-weight:600}
+    .rn td.n{text-align:right;white-space:nowrap}
+    .rn .up{font-weight:700;color:#2f5d34}
+    .rn .sec{font-weight:700;margin-top:4mm;border-left:4px solid #5b7f5f;padding-left:2mm}
+    .rn .note{font-size:9pt;color:#333}
+    .rn .box{border:1px solid #999;border-radius:2mm;padding:2mm 4mm;min-height:14mm;white-space:pre-wrap}
+    .rn p{margin:2mm 0}
+    .rn .co{text-align:right;margin-top:3mm}
+    .rn .co .rep{position:relative;display:inline-block}
+    .rn .ack{margin-top:5mm;border-top:1px dashed #666;padding-top:4mm}
+  </style>
+  <div class="rn">
+    <div style="text-align:right">${warekiText(todayStr())}</div>
+    <h1>賃金改定のお知らせ</h1>
+    <div class="to">${esc(e?.name||'')}　様</div>
+    <p>日ごろの勤務、ありがとうございます。人事評価にもとづき、<b>${warekiText(eff)}</b>から、あなたの賃金を次のとおり改定します。</p>
+    <table>
+      <thead><tr><th style="width:40%">項目</th><th>改定前</th><th>改定後</th><th>増減</th></tr></thead>
+      <tbody>
+        ${rows.map(x=>`<tr><td>${esc(x[0])}</td><td class="n">${yen(x[1])}円</td><td class="n${x[2]>x[1]?' up':''}">${yen(x[2])}円</td><td class="n${x[2]>x[1]?' up':''}">${diff(x[2],x[1])}</td></tr>`).join('')}
+        ${hourly? (mh? `<tr><td>月の支給額の目安<br><span class="note">週${wh}時間（月約${mh}時間）勤務の場合</span></td><td class="n">約${yen(bw*mh)}円</td><td class="n up">約${yen(aw*mh)}円</td><td class="n up">約${diff(aw*mh,bw*mh)}</td></tr>`:'')
+          : `<tr><th style="text-align:left">支給合計（月額）</th><td class="n"><b>${yen(totB)}円</b></td><td class="n up">${yen(totA)}円</td><td class="n up">${diff(totA,totB)}</td></tr>`}
+      </tbody>
+    </table>
+    <div class="note">通勤手当は、これまでどおり実費（上限あり）を別に支給します。${hourly&&mh?'月の支給額の目安は、時間外労働・通勤手当を含まない概算です。':''}</div>
+
+    ${avg!=null || scoreItems.length ? `<div class="sec">今回の評価</div>
+    ${scoreItems.length? (()=>{ const A=scoreItems.filter(i=>/^A/.test(i.label)), B=scoreItems.filter(i=>!/^A/.test(i.label)); const n=Math.max(A.length,B.length);
+      const cell=i=> i? `<td>${esc(i.label.replace(/^[AB]\s*(社訓|規程)：/,''))}</td><td class="n" style="text-align:center;width:9%"><b>${esc(r.scores[i.key])}</b></td>` : '<td></td><td></td>';
+      return `<table><thead><tr><th colspan="2">A 社訓にもとづく行動</th><th colspan="2">B 規程にもとづく成果と勤務</th></tr></thead><tbody>
+      ${Array.from({length:n},(_,k)=>`<tr>${cell(A[k])}${cell(B[k])}</tr>`).join('')}</tbody></table>`; })():''}
+    ${avg!=null?`<p>評価平均：<b>${avg}</b>　ランク：<b>${esc(rank||'')}</b>　<span class="note">（5＝特に優れている、3＝期待どおり、1＝改善が必要）</span></p>`:''}`:''}
+
+    <div class="sec">よかった点と、これから期待すること</div>
+    <div class="box">${esc(r.comment||'')}</div>
+
+    <p style="margin-top:6mm">この内容で雇用契約書を作成し、メールでお送りします。内容をご確認のうえ、電子署名をお願いします。わからないことがあれば、いつでも声をかけてください。</p>
+
+    <div class="co">${esc(co.name||'')}<br><span class="rep">${esc(co.representative||'')}${seal}</span></div>
+
+    <div class="ack">上記の内容について説明を受け、確認しました。<br>
+      <div style="margin-top:5mm">令和　　年　　月　　日　　　氏名　＿＿＿＿＿＿＿＿＿＿＿＿＿＿</div></div>
+  </div>`;
+  setTimeout(()=>window.print(),80);
+}
 function raiseFor(avg, wageType){
   const rules=setting('review_rules',{});
   const table = (wageType==='時給') ? (rules.raise_table||[]) : (wageType==='月給'||wageType==='日給月給') ? (rules.raise_table_monthly||[]) : [];
@@ -1388,7 +1465,7 @@ function drawReviewSheet(stats){
           <label class="f"><span>検討日</span><input type="date" id="rvDate" value="${esc(ed?.review_date||todayStr())}"></label>
         </div>
         <label class="f" style="margin-top:10px"><span>理由（本人への説明に使える内容で）</span><textarea id="rvReason">${esc(ed?.reason||'')}</textarea></label>
-        <label class="f" style="margin-top:10px"><span>面談メモ・今後の期待</span><textarea id="rvComment">${esc(ed?.comment||'')}</textarea></label>
+        <label class="f" style="margin-top:10px"><span>よかった点と、これから期待すること（「提示用」の書面に印字されます）</span><textarea id="rvComment">${esc(ed?.comment||'')}</textarea></label>
       </div>
     </div>
     <div class="foot">
