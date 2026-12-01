@@ -455,6 +455,7 @@ function openEmployee(empId){
           <dt>入社日</dt><dd>${fmtD(e.hire_date)||'未登録'}（勤続 ${tenureLabel(e.hire_date||fs)}）</dd>
           <dt>初回契約開始</dt><dd>${fmtD(fs)}</dd>
           <dt>現契約</dt><dd>${cur? `${esc(cur.employment_type)}／${fmtD(cur.start_date)}〜${fmtD(cur.end_date)||'定めなし'}／${wageText(cur)}`:'なし'}</dd>
+          ${wageBreakdown(cur)? `<dt>賃金の内訳</dt><dd>${wageBreakdown(cur)}</dd>`:''}
           <dt>時給換算</dt><dd>${cur&&hourlyEquivalent(cur)!=null? Math.floor(hourlyEquivalent(cur)).toLocaleString()+'円':''}</dd>
         </dl>
       </div>
@@ -1401,6 +1402,16 @@ function renderRaiseNotice(d){
   </div>`;
   setTimeout(()=>window.print(),80);
 }
+// 契約の賃金の内訳（基本給・手当・交通費と合計）を1行で
+function wageBreakdown(c){
+  if(!c) return '';
+  const al=(c.allowances||[]).filter(a=>a.name);
+  if(!al.length) return '';
+  const unit=c.wage_type==='時給'?'（時給）':'';
+  const parts=[`基本給 ${yen(c.base_wage)}円${unit}`, ...al.map(a=>`${esc(a.name)} ${yen(a.amount)}円${a.memo?`（${esc(a.memo)}）`:''}`)];
+  const total = c.wage_type==='時給'? null : Number(c.base_wage||0)+al.reduce((s,a)=>s+Number(a.amount||0),0);
+  return parts.join('／') + (total!=null? `／<b>合計 ${yen(total)}円</b>`:'');
+}
 function raiseFor(avg, wageType){
   const rules=setting('review_rules',{});
   const table = (wageType==='時給') ? (rules.raise_table||[]) : (wageType==='月給'||wageType==='日給月給') ? (rules.raise_table_monthly||[]) : [];
@@ -1484,6 +1495,8 @@ function drawReviewSheet(stats){
         <h3 style="margin-top:0">実績（${fmtD(ed?ed.period_from:reviewState.from)}〜${fmtD(ed?ed.period_to:reviewState.to)}）</h3>
         <dl class="kv">
           <dt>現契約</dt><dd>${c? `${esc(c.employment_type)}／${wageText(c)}／${fmtD(c.start_date)}〜${fmtD(c.end_date)||'定めなし'}`:'なし'}</dd>
+          ${wageBreakdown(c)? `<dt>賃金の内訳</dt><dd>${wageBreakdown(c)}</dd>`:''}
+          ${c&&(c.reason||c.note)? `<dt>契約のメモ</dt><dd class="small">${esc([c.reason,c.note].filter(Boolean).join('／'))}</dd>`:''}
           <dt>勤続</dt><dd>${tenureLabel(e.hire_date||firstStart(e))}</dd>
           <dt>出勤・欠勤</dt><dd>出勤 ${metrics.worked_days??'-'}日／欠勤 ${metrics.absence_days??'-'}日／有給 ${metrics.paid_leave_days??'-'}日</dd>
           <dt>遅刻・早退</dt><dd>遅刻 ${metrics.late_count??'-'}回／早退 ${metrics.early_count??'-'}回（目安：遅刻${rules.attendance_guide?.late_max??'-'}回・欠勤${rules.attendance_guide?.absence_max??'-'}日以内）</dd>
