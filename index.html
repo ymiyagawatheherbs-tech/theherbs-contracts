@@ -1286,9 +1286,9 @@ async function ensureStats(from,to){
   return S.stats;
 }
 // ===== 賃金変更承諾書（昇給の面談で本人に見せる・渡す1枚。評価は面談で口頭で伝え、書面は金額の内訳だけ） =====
-function printRaiseNotice(r){
-  if(!r) return;
-  const e=S.employees.find(x=>x.id===r.employee_id); const co=setting('company',{});
+// 内容は画面で書き換えられ、昇給検討の記録（metrics.notice）に保存される
+function noticeDefault(r){
+  const e=S.employees.find(x=>x.id===r.employee_id);
   const eff=r.effective_date; const dayBefore=eff? addDays(eff,-1) : todayStr();
   const list=contractsOf(r.employee_id);
   const covers=(c,d)=> c.start_date<=d && (!c.end_date || c.end_date>=d);
@@ -1297,22 +1297,75 @@ function printRaiseNotice(r){
   const wt = (after||before).wage_type || '時給';
   const hourly = wt==='時給';
   const isCommute=n=>/交通|通勤/.test(n||'');
-  const allowB = before.allowances||[], allowA = after? (after.allowances||[]) : allowB;
-  const names=[...new Set([...allowB,...allowA].map(a=>a.name).filter(n=>n && !isCommute(n)))];
-  const amt=(arr,n)=>{ const x=arr.find(a=>a.name===n); return x? Number(x.amount||0) : 0; };
-  const commute=arr=>arr.find(a=>isCommute(a.name));
-  const bw = Number(r.current_wage ?? before.base_wage ?? 0), aw = Number(r.decided_wage||0);
-  // [項目, 金額, 備考] の3列で表示する
-  const money=v=> v? `${yen(v)} 円` : '—';
-  const cmCells=c=> c? [money(Number(c.amount||0)), c.memo||''] : ['実費', '上限あり'];
-  const block=(title, base, arr)=>{
-    const lines=[['基本給', money(base), hourly?'時給':''], ...names.map(n=>[n, money(amt(arr,n)), (arr.find(a=>a.name===n)||{}).memo||'']), ['交通費', ...cmCells(commute(arr))]];
-    const total = hourly? null : base + names.reduce((s,n)=>s+amt(arr,n),0) + (commute(arr)? Number(commute(arr).amount||0) : 0);
-    return `<div class="blk"><div class="bt">${title}<span class="bs">　（賃金の額と内訳）</span></div>
-      <table>${lines.map(l=>`<tr><td class="k">●　${esc(l[0])}</td><td class="v">${l[1]}</td><td class="m">${esc(l[2]||'')}</td></tr>`).join('')}
-      ${hourly? '' : `<tr class="tot"><td class="k">支給合計</td><td class="v">${yen(total)} 円</td><td class="m"></td></tr>`}</table></div>`;
+  const rowsOf=(base, arr)=>{
+    const rows=[{name:'基本給', amount:base, memo: hourly?'時給':''}];
+    (arr||[]).filter(a=>a.name && !isCommute(a.name)).forEach(a=>rows.push({name:a.name, amount:Number(a.amount||0), memo:a.memo||''}));
+    const c=(arr||[]).find(a=>isCommute(a.name));
+    rows.push(c? {name:'交通費', amount:Number(c.amount||0), memo:c.memo||''} : {name:'交通費', amount:null, memo:'実費（上限あり）'});
+    return rows;
   };
-  const notes=[...new Set([...allowA].filter(a=>a.note).map(a=>`${a.name}：${a.note}`))];
+  return { name:e?.name||'', effective:eff||'', issued:todayStr(), hourly,
+    before: rowsOf(Number(r.current_wage ?? before.base_wage ?? 0), before.allowances),
+    after:  rowsOf(Number(r.decided_wage||0), after? after.allowances : before.allowances),
+    note: '交通費は、通勤にかかった実費を支給します（賃金規程による上限あり）。'+(hourly?'時給制のため、月の支給額は勤務時間により変わります。':'') };
+}
+function printRaiseNotice(r){
+  if(!r) return;
+  const saved = r.metrics && r.metrics.notice;
+  const d = saved? JSON.parse(JSON.stringify(saved)) : noticeDefault(r);
+  const m=openModal(`
+    <h2>賃金変更承諾書の内容（${esc(d.name)}）</h2>
+    <p class="small muted">金額・項目名・備考を書き換えられます。「保存」でこの昇給検討の記録に残り、次に開いたときも同じ内容になります。</p>
+    <div class="grid g3">
+      <label class="f"><span>宛名</span><input type="text" id="ntName" value="${esc(d.name)}"></label>
+      <label class="f"><span>変更日（この日からの賃金）</span><input type="date" id="ntEff" value="${esc(d.effective)}"></label>
+      <label class="f"><span>書面の日付</span><input type="date" id="ntIssued" value="${esc(d.issued)}"></label>
+    </div>
+    <label class="row small" style="gap:6px;margin:6px 0"><input type="checkbox" id="ntHourly" ${d.hourly?'checked':''}> 時給制（支給合計を表示しない）</label>
+    <div class="grid g2">
+      <div><h3 style="margin:8px 0 4px">変更前</h3><div id="ntB"></div><button class="btn sm" data-addrow="before">行を追加</button></div>
+      <div><h3 style="margin:8px 0 4px">変更後</h3><div id="ntA"></div><button class="btn sm" data-addrow="after">行を追加</button></div>
+    </div>
+    <label class="f" style="margin-top:10px"><span>下の注記</span><textarea id="ntNote">${esc(d.note||'')}</textarea></label>
+    <div class="foot"><button class="btn" id="ntReset">最初の内容に戻す</button><span style="flex:1"></span><button class="btn" id="ntClose">閉じる</button> <button class="btn" id="ntSave">保存</button> <button class="btn pri" id="ntPrint">保存して印刷</button></div>`, {wide:true});
+  const draw=()=>{
+    for(const [key,el] of [['before','#ntB'],['after','#ntA']]){
+      const rows=d[key]; const tot=rows.reduce((s,x)=>s+(Number(x.amount)||0),0);
+      $(el,m).innerHTML = rows.map((x,i)=>`<div class="row" style="gap:4px;margin-bottom:4px">
+        <input type="text" value="${esc(x.name)}" data-k="${key}" data-i="${i}" data-f="name" placeholder="項目" style="width:34%">
+        <input type="number" value="${x.amount??''}" data-k="${key}" data-i="${i}" data-f="amount" placeholder="金額" style="width:24%">
+        <input type="text" value="${esc(x.memo||'')}" data-k="${key}" data-i="${i}" data-f="memo" placeholder="備考" style="width:30%">
+        <button class="btn sm danger" data-del="${key}" data-i="${i}">×</button></div>`).join('')
+        + (d.hourly? '' : `<div class="small" style="text-align:right;margin:2px 40px 6px 0">支給合計 <b>${yen(tot)}円</b></div>`);
+    }
+    $$('input[data-k]',m).forEach(inp=>inp.oninput=()=>{ const x=d[inp.dataset.k][inp.dataset.i]; x[inp.dataset.f] = inp.dataset.f==='amount'? (inp.value===''? null : Number(inp.value)) : inp.value; if(inp.dataset.f==='amount' && !d.hourly){ const el=inp.closest('div[id]'); const tot=d[inp.dataset.k].reduce((s,y)=>s+(Number(y.amount)||0),0); const t=el.querySelector('b'); if(t) t.textContent=yen(tot)+'円'; } });
+    $$('[data-del]',m).forEach(b=>b.onclick=()=>{ d[b.dataset.del].splice(Number(b.dataset.i),1); draw(); });
+  };
+  $$('[data-addrow]',m).forEach(b=>b.onclick=()=>{ d[b.dataset.addrow].push({name:'',amount:null,memo:''}); draw(); });
+  $('#ntHourly',m).onchange=ev=>{ d.hourly=ev.target.checked; draw(); };
+  const collect=()=>{ d.name=$('#ntName',m).value; d.effective=$('#ntEff',m).value; d.issued=$('#ntIssued',m).value; d.note=$('#ntNote',m).value; };
+  const save=async()=>{
+    collect();
+    const metrics={...(r.metrics||{}), notice:d};
+    const res=await sb.from('wage_reviews').update({metrics, updated_at:new Date().toISOString()}).eq('id',r.id);
+    if(res.error){ toast('保存できませんでした：'+res.error.message); return false; }
+    r.metrics=metrics; toast('保存しました'); return true;
+  };
+  $('#ntSave',m).onclick=save;
+  $('#ntPrint',m).onclick=async()=>{ if(await save()) renderRaiseNotice(d); };
+  $('#ntReset',m).onclick=()=>{ if(!confirm('書き換えた内容を消して、契約の登録内容から作り直しますか')) return; const f=noticeDefault(r); Object.keys(f).forEach(k=>d[k]=f[k]); $('#ntName',m).value=d.name; $('#ntEff',m).value=d.effective; $('#ntIssued',m).value=d.issued; $('#ntNote',m).value=d.note; $('#ntHourly',m).checked=d.hourly; draw(); };
+  $('#ntClose',m).onclick=()=>openEmployee(r.employee_id);
+  draw();
+}
+function renderRaiseNotice(d){
+  const co=setting('company',{});
+  const money=v=> (v===null||v===undefined||v==='')? '' : `${yen(v)} 円`;
+  const block=(title, rows)=>{
+    const total=rows.reduce((s,x)=>s+(Number(x.amount)||0),0);
+    return `<div class="blk"><div class="bt">${title}<span class="bs">　（賃金の額と内訳）</span></div>
+      <table>${rows.filter(x=>x.name||x.amount).map(l=>`<tr><td class="k">●　${esc(l.name)}</td><td class="v">${money(l.amount)}</td><td class="m">${esc(l.memo||'')}</td></tr>`).join('')}
+      ${d.hourly? '' : `<tr class="tot"><td class="k">支給合計</td><td class="v">${yen(total)} 円</td><td class="m"></td></tr>`}</table></div>`;
+  };
   const seal = co.seal_image? `<img src="${co.seal_image}" style="position:absolute;right:-7mm;top:-6mm;width:17mm;height:17mm;opacity:.92">` : '';
   $('#printArea').innerHTML=`<style>
     .rn{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP","Noto Serif CJK JP",serif;color:#000;font-size:10.5pt;line-height:1.55;width:176mm;margin:0 auto}
@@ -1327,23 +1380,21 @@ function printRaiseNotice(r){
     .rn td.k{width:42%;padding-left:4mm}
     .rn td.v{text-align:right;white-space:nowrap;width:24%}
     .rn td.m{padding-left:8mm;font-size:9.5pt;color:#333}
-    .rn .u{font-size:9pt;color:#333}
     .rn tr.tot td{border-top:1.5px solid #000;border-bottom:none;font-weight:700;padding-top:1.8mm}
-    .rn .note{font-size:9.5pt;margin-top:2mm}
+    .rn .note{font-size:9.5pt;margin-top:2mm;white-space:pre-wrap}
     .rn .co{text-align:right;margin-top:2mm}
     .rn .co .rep{position:relative;display:inline-block}
     .rn .ack{margin-top:8mm}
   </style>
   <div class="rn">
     <h1>賃金変更承諾書</h1>
-    <div class="to">${esc(e?.name||'')}　殿</div>
-    <p>この度、貴殿の <b>${warekiText(eff)}</b> からの賃金を、次のとおり変更します。</p>
-    <div class="blks">${block('変更前', bw, allowB)}${block('変更後', aw, allowA)}</div>
-    ${notes.length? `<div class="note">${notes.map(esc).join('<br>')}</div>`:''}
-    <div class="note">交通費は、通勤にかかった実費を支給します（賃金規程による上限あり）。${hourly?'時給制のため、月の支給額は勤務時間により変わります。':''}</div>
+    <div class="to">${esc(d.name)}　殿</div>
+    <p>この度、貴殿の <b>${warekiText(d.effective)}</b> からの賃金を、次のとおり変更します。</p>
+    <div class="blks">${block('変更前', d.before)}${block('変更後', d.after)}</div>
+    ${d.note? `<div class="note">${esc(d.note)}</div>`:''}
     <p style="margin:3mm 0 0">この内容で雇用契約書を作成し、メールでお送りします。</p>
     <div style="text-align:right">以上</div>
-    <div style="margin-top:2mm">${warekiText(todayStr())}</div>
+    <div style="margin-top:2mm">${warekiText(d.issued)}</div>
     <div class="co">事業所　${esc(co.name||'')}<br><span class="rep">${esc(co.representative||'')}${seal}</span></div>
     <div class="ack">上記の件、承諾しました。<br>
       <div style="margin-top:6mm">令和　　年　　月　　日　　　氏名　＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿</div></div>
