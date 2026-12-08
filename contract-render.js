@@ -131,7 +131,7 @@ function buildSnapshot({contract, employee, company, text, mkYears, firstStart})
     mkInPeriod = reach <= c.end_date;
   }
   const t = mergeText(text); delete t.approved; delete t.approved_at;
-  return { version:1, contract:c, employee:{ name:employee.name, code:employee.code, manager_name:employee.manager_name||null },
+  return { version:2, contract:c, employee:{ name:employee.name, code:employee.code, manager_name:employee.manager_name||null },
     company:{ name:company.name, address:company.address, representative:company.representative, contact_dept:company.contact_dept,
       contact_name:company.contact_name, contact_tel:company.contact_tel, closing_day:company.closing_day, pay_day:company.pay_day,
       locations:company.locations||[], departments:company.departments||[], seal_image:company.seal_image||null },
@@ -144,7 +144,8 @@ function render(snap, opts={}){
   const signed=opts.signed||null;
   const ws=wareki(c.start_date), we=wareki(c.end_date);
   const fixed=c.is_fixed_term, isRegular=c.employment_type==='正社員';
-  const title= isRegular ? '雇用契約書（正社員用）' : '雇用契約書（非正規社員用）';
+  const legacyTerm = !(snap.version >= 2);   // 2026-12-08 以前に送った契約書は、送った時の呼び方のまま表示する
+  const title= isRegular ? '雇用契約書（正社員用）' : (legacyTerm ? '雇用契約書（非正規社員用）' : '雇用契約書（非正規従業員用）');
   const locs=[...new Set([...(co.locations||[]), ...(c.work_locations||[])])];
   const deps=[...new Set([...(co.departments||[]), ...(c.departments||[])])];
   const shifts=[...(c.shifts||[])]; { let n=1; while(shifts.length<4){ while(shifts.some(s=>s.label===`勤務${n}`)) n++; shifts.push({label:`勤務${n}`}); n++; } }
@@ -202,7 +203,7 @@ function render(snap, opts={}){
       <tr><th>賃金</th><td>1　賃金：${opts.mobile?'下記【賃金】に記載':'裏面に記載'}<br>2　締日支払日：賃金締日　毎月 ${esc(co.closing_day??10)}日　　賃金支払日　毎月 ${esc(co.pay_day??25)}日<br>　 ${esc(T.wageNote||'')}<br>3　昇給：${esc(c.raise_text||'')}<br>　 賞与：${esc(c.bonus_text||'')}　　退職金：${esc(c.retirement_allowance_text||'')}${sign}</td></tr>
       <tr><th>加入保険</th><td>${ck(c.workers_comp)} 労災保険　　${ck(c.employment_insurance)} 雇用保険　　${ck(c.social_insurance)} 社会保険（健康保険・厚生年金）<br>${isRegular?'':`${ck(!c.social_insurance)} 週30時間未満の勤務を希望し、社会保険には加入しません<br>${ck(c.social_insurance)} 週30時間以上の勤務を希望し、社会保険に加入します<br>`}${insSign}</td></tr>
       <tr><th>退職に関する事項${fixed?`<br>雇用契約更新の要件<br>（有期契約対象者）<br>${ck(c.renewal==='更新見込有り')} 更新見込有り<br>${ck(c.renewal==='更新見込無し')} 更新見込無し<br><br>更新上限回数<br>（ ${esc(c.renewal_cap||'　')} 回まで）<br>無期転換申込機会<br>${mk.inPeriod?'☑ 有り':'☐ 有り'}<br>無期転換後の労働条件<br>☑ 条件変更なし`:''}</th>
-      <td class="tiny">【退職に関する事項】<br>${isRegular?'正社員の退職・解雇については就業規則の定めによる。<br>':`非正規職員の契約については、下記のいずれかに該当する場合は退職したものとする<br>
+      <td class="tiny">【退職に関する事項】<br>${isRegular?'正社員の退職・解雇については就業規則の定めによる。<br>':`${legacyTerm?'非正規職員':'非正規従業員'}の契約については、下記のいずれかに該当する場合は退職したものとする<br>
         ${(T.retire||[]).map((t,i)=>`${i+1}　${esc(t)}`+(i===0&&T.retireNote?`<br>＊ ${esc(T.retireNote)}`:'')).join('<br>')}
         ${fixed?`<br>${esc(T.renewalLead)}<br>【雇用契約更新の要件】<br>${(T.renewalReq||[]).map((t,i)=>`${i+1}　${esc(t)}`).join('<br>')}`:''}
         ${mkText?`<br>【無期転換申込機会】${esc(mkText)}`:''}
