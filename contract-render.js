@@ -202,7 +202,7 @@ function render(snap, opts={}){
       <tr><th>休暇</th><td>${(T.leave||[]).map(s=>`・${esc(s)}`).join('<br>')}</td></tr>
       <tr><th>賃金</th><td>1　賃金：${opts.mobile?'下記【賃金】に記載':'裏面に記載'}<br>2　締日支払日：賃金締日　毎月 ${esc(co.closing_day??10)}日　　賃金支払日　毎月 ${esc(co.pay_day??25)}日<br>　 ${esc(T.wageNote||'')}<br>3　昇給：${esc(c.raise_text||'')}<br>　 賞与：${esc(c.bonus_text||'')}　　退職金：${esc(c.retirement_allowance_text||'')}${sign}</td></tr>
       <tr><th>加入保険</th><td>${ck(c.workers_comp)} 労災保険　　${ck(c.employment_insurance)} 雇用保険　　${ck(c.social_insurance)} 社会保険（健康保険・厚生年金）<br>${isRegular?'':`${ck(!c.social_insurance)} 週30時間未満の勤務を希望し、社会保険には加入しません<br>${ck(c.social_insurance)} 週30時間以上の勤務を希望し、社会保険に加入します<br>`}${insSign}</td></tr>
-      <tr><th>退職に関する事項${fixed?`<br>雇用契約更新の要件<br>（有期契約対象者）<br>${ck(c.renewal==='更新見込有り')} 更新見込有り<br>${ck(c.renewal==='更新見込無し')} 更新見込無し<br><br>更新上限回数<br>（ ${esc(c.renewal_cap||'　')} 回まで）<br>無期転換申込機会<br>${mk.inPeriod?'☑ 有り':'☐ 有り'}<br>無期転換後の労働条件<br>☑ 条件変更なし`:''}</th>
+      <tr><th>退職に関する事項${fixed?`<br>雇用契約更新の要件<br>（有期契約対象者）<br>${ck(c.renewal==='更新見込有り')} 更新見込有り<br>${ck(c.renewal==='更新見込無し')} 更新見込無し<br><br>更新上限回数<br>${/^(∞|無制限|上限なし|なし)$/.test(String(c.renewal_cap||'').trim())?'（ 上限なし ）':`（ ${esc(c.renewal_cap||'　')} 回まで）`}<br>無期転換申込機会<br>${mk.inPeriod?'☑ 有り':'☐ 有り'}<br>無期転換後の労働条件<br>☑ 条件変更なし`:''}</th>
       <td class="tiny">【退職に関する事項】<br>${isRegular?'正社員の退職・解雇については就業規則の定めによる。<br>':`${legacyTerm?'非正規職員':'非正規従業員'}の契約については、下記のいずれかに該当する場合は退職したものとする<br>
         ${(T.retire||[]).map((t,i)=>`${i+1}　${esc(t)}`+(i===0&&T.retireNote?`<br>＊ ${esc(T.retireNote)}`:'')).join('<br>')}
         ${fixed?`<br>${esc(T.renewalLead)}<br>【雇用契約更新の要件】<br>${(T.renewalReq||[]).map((t,i)=>`${i+1}　${esc(t)}`).join('<br>')}`:''}
